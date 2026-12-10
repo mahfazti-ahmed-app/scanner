@@ -178,30 +178,86 @@
     if (!session.docId) { show('view-home'); loadDocs(); return; }
     openDoc(session.docId);
   };
+  var importQueue = [];
+  function queueCanvases(list) {
+    if (!list || !list.length) return;
+    importQueue = importQueue.concat(list);
+    if (!$('view-crop').classList.contains('active')) nextFromQueue();
+  }
+  function nextFromQueue() {
+    if (!importQueue.length) return;
+    openCrop(importQueue.shift(), true);
+  }
+  var pdfLib = null;
+  function loadPdf() {
+    if (!pdfLib) {
+      pdfLib = import('./1-pdf.min.mjs').then(function (m) {
+        m.GlobalWorkerOptions.workerSrc = './2-pdf.worker.min.mjs';
+        return m;
+      });
+    }
+    return pdfLib;
+  }
+  function pdfToCanvases(blob) {
+    return blob.arrayBuffer().then(function (buf) {
+      return loadPdf().then(function (pdfjs) {
+        return pdfjs.getDocument({ data: new Uint8Array(buf) }).promise;
+      }).then(function (doc) {
+        var n = Math.min(doc.numPages, 40), chain = Promise.resolve(), out = [];
+        for (var i = 1; i <= n; i++) {
+          (function (idx) {
+            chain = chain.then(function () {
+              return doc.getPage(idx).then(function (page) {
+                var vp = page.getViewport({ scale: 2 });
+                var c = document.createElement('canvas');
+                c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+                return page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise.then(function () {
+                  out.push(c);
+                });
+              });
+            });
+          })(i);
+        }
+        return chain.then(function () { return out; });
+      });
+    });
+  }
+  function filesToCanvases(files) {
+    var chain = Promise.resolve(), out = [];
+    files.forEach(function (f) {
+      chain = chain.then(function () {
+        if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '')) {
+          return pdfToCanvases(f).then(function (cs) { out = out.concat(cs); });
+        }
+        return blobToCanvas(f).then(function (c) { if (c) out.push(c); });
+      });
+    });
+    return chain.then(function () { return out; });
+  }
+  function handleFiles(files) {
+    if (!files || !files.length) return;
+    busy(true, 'جاري فتح الملف…');
+    filesToCanvases(files).then(function (list) {
+      busy(false);
+      if (!list.length) { toast('مفيش صفحات في الملف'); return; }
+      queueCanvases(list);
+    }).catch(function () {
+      busy(false);
+      toast('مش قادر أفتح الملف');
+    });
+  }
   $('cam-gallery').onclick = function () { $('file-input').click(); };
   $('file-input').onchange = function (e) {
     var files = Array.prototype.slice.call(e.target.files || []);
     e.target.value = '';
-    if (!files.length) return;
-    files.reduce(function (p, f) {
-      return p.then(function () { return loadImageFile(f); });
-    }, Promise.resolve());
+    handleFiles(files);
   };
-  function loadImageFile(file) {
-    return new Promise(function (res) {
-      var img = new Image();
-      img.onload = function () {
-        var c = document.createElement('canvas');
-        c.width = img.naturalWidth; c.height = img.naturalHeight;
-        c.getContext('2d').drawImage(img, 0, 0);
-        URL.revokeObjectURL(img.src);
-        openCrop(c);
-        res();
-      };
-      img.onerror = function () { URL.revokeObjectURL(img.src); toast('مش قادر أفتح الصورة'); res(); };
-      img.src = URL.createObjectURL(file);
-    });
-  }
+  $('btn-import').onclick = function () { $('file-import').click(); };
+  $('file-import').onchange = function (e) {
+    var files = Array.prototype.slice.call(e.target.files || []);
+    e.target.value = '';
+    handleFiles(files);
+  };
 
   $('cam-shutter').onclick = function () {
     var v = $('video');
@@ -215,8 +271,9 @@
 
   /* ================= crop ================= */
   var crop = { src: null, norm: null, disp: null, dragging: -1 };
-  function openCrop(canvas) {
+  function openCrop(canvas, fromImport) {
     crop.src = canvas;
+    crop.fromImport = !!fromImport;
     var q = S.autoQuad(canvas);
     crop.norm = q
       ? q.map(function (p) { return [p[0] / canvas.width, p[1] / canvas.height]; })
@@ -282,6 +339,11 @@
     drawCrop();
   };
   $('crop-cancel').onclick = function () {
+    if (importQueue.length) { nextFromQueue(); return; }
+    if (crop.fromImport) {
+      if (session.docId) { openDoc(session.docId); } else { show('view-home'); loadDocs(); }
+      return;
+    }
     show('view-camera'); startCam();
   };
   $('crop-next').onclick = function () {
@@ -371,6 +433,7 @@
         });
       }).then(function () {
         busy(false);
+        if (importQueue.length) { nextFromQueue(); return; }
         if (andAnother) { updateCamCount(); show('view-camera'); startCam(); }
         else { openDoc(session.docId); }
       }).catch(function () { busy(false); toast('فشل الحفظ، جرّب تاني'); });
