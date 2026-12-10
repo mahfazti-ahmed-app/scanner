@@ -1,7 +1,13 @@
-var V = 'scanner-v2';
+var V = 'scanner-v3';
 var SHELL = ['./', 'index.html', 'style.css', 'scan.js', 'app.js', 'manifest.webmanifest', '9-icon-192.png', '10-icon-512.png'];
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(V).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
+  e.waitUntil(caches.open(V).then(function (c) {
+    return Promise.all(SHELL.map(function (u) {
+      return fetch(new Request(u, { cache: 'reload' })).then(function (res) {
+        if (res && res.ok) return c.put(u, res);
+      }).catch(function () {});
+    }));
+  }).then(function () { return self.skipWaiting(); }));
 });
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (keys) {
