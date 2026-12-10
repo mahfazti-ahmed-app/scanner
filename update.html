@@ -25,24 +25,43 @@ a.btn{display:block;padding:14px 18px;border-radius:14px;background:#c9a227;colo
 </div>
 <script>
 (function () {
+  // بيمسح نسخة السكانر القديمة بس:
+  // - تسجيل الـservice worker بتاع /scanner/ فقط (مش تسجيلات المحفظة أو أي تطبيق تاني على نفس الدومين)
+  // - كاشات إصدارات السكانر (scanner-*) فقط، ومش كاش صندوق الملفات المشتركة (inbox-v1)
+  // - مابيلمسش localStorage ولا IndexedDB، فالمستندات والمعاملات زي ما هي
   var msg = document.getElementById('msg');
   var go = document.getElementById('go');
+  var SW_PATH = '/scanner/';
+  var CACHE_PREFIX = 'scanner-';
+
   function step(txt) { msg.textContent = txt; }
-  function clearAll() {
+
+  function isScannerReg(r) {
+    try {
+      if ((r.scope || '').indexOf(SW_PATH) > -1) return true;
+      var w = r.active || r.waiting || r.installing;
+      return !!(w && (w.scriptURL || '').indexOf(SW_PATH) > -1);
+    } catch (e) { return false; }
+  }
+
+  function clearScannerOnly() {
     var jobs = [];
     if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
       jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) {
-        return Promise.all(rs.map(function (r) { return r.unregister(); }));
+        var mine = (rs || []).filter(isScannerReg);
+        return Promise.all(mine.map(function (r) { return r.unregister(); }));
       }));
     }
-    if (window.caches) {
+    if (window.caches && caches.keys) {
       jobs.push(caches.keys().then(function (ks) {
-        return Promise.all(ks.map(function (k) { return caches.delete(k); }));
+        var mine = (ks || []).filter(function (k) { return k.indexOf(CACHE_PREFIX) === 0; });
+        return Promise.all(mine.map(function (k) { return caches.delete(k); }));
       }));
     }
     return Promise.all(jobs);
   }
-  clearAll().catch(function () {}).then(function () {
+
+  clearScannerOnly().catch(function () {}).then(function () {
     step('تم المسح. بنفتح النسخة الجديدة…');
     go.hidden = false;
     setTimeout(function () { location.replace('./?t=' + Date.now()); }, 1200);
