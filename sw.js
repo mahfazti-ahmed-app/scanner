@@ -1,5 +1,7 @@
-var V = 'scanner-v9';
-var SHELL = ['./', 'index.html', 'style.css?v=8', 'scan.js?v=8', 'app-v8.js?v=9', 'manifest.webmanifest', '9-icon-192.png', '10-icon-512.png'];
+var V = 'scanner-v10';
+var SHELL = ['./', 'index.html', 'style.css?v=10', 'scan.js?v=10', 'app-v10.js?v=10', 'manifest.webmanifest', '9-icon-192.png', '10-icon-512.png'];
+var NET_FIRST = /\.(?:html|js|mjs|css|webmanifest)$/i;
+
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(V).then(function (c) {
     return Promise.all(SHELL.map(function (u) {
@@ -9,12 +11,14 @@ self.addEventListener('install', function (e) {
     }));
   }).then(function () { return self.skipWaiting(); }));
 });
+
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (keys) {
     return Promise.all(keys.filter(function (k) { return k.indexOf('scanner-') === 0 && k !== V; })
       .map(function (k) { return caches.delete(k); }));
   }).then(function () { return self.clients.claim(); }));
 });
+
 function handleShare(req) {
   return req.formData().then(function (form) {
     var id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -39,19 +43,36 @@ function handleShare(req) {
 
 self.addEventListener('fetch', function (e) {
   var req = e.request;
-  if (req.method === 'POST' && new URL(req.url).pathname.indexOf('/share-target') > -1) {
+  var url = new URL(req.url);
+  if (req.method === 'POST' && url.pathname.indexOf('/share-target') > -1) {
     e.respondWith(handleShare(req));
     return;
   }
-  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  if (req.method !== 'GET' || url.origin !== location.origin) return;
+
+  var fresh = req.mode === 'navigate' || NET_FIRST.test(url.pathname);
+  if (fresh) {
+    // الشبكة الأول: أي تحديث بيوصل على طول، والكاش بديل وقت انقطاع النت
+    e.respondWith(
+      fetch(req).then(function (res) {
+        if (res && res.ok) { var copy = res.clone(); caches.open(V).then(function (c) { c.put(req, copy); }); }
+        return res;
+      }).catch(function () {
+        return caches.match(req, { ignoreSearch: true }).then(function (hit) {
+          if (hit) return hit;
+          return req.mode === 'navigate' ? caches.match('index.html') : undefined;
+        });
+      })
+    );
+    return;
+  }
+
   e.respondWith(
     caches.match(req, { ignoreSearch: true }).then(function (hit) {
       if (hit) return hit;
       return fetch(req).then(function (res) {
         if (res && res.ok) { var copy = res.clone(); caches.open(V).then(function (c) { c.put(req, copy); }); }
         return res;
-      }).catch(function () {
-        return req.mode === 'navigate' ? caches.match('index.html') : undefined;
       });
     })
   );
