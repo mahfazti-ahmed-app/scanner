@@ -103,37 +103,185 @@
     return out;
   }
 
-  /* ---------- auto detect ----------
-     تقدير بسيط: عتبة سطوع على نسخة مصغّرة + أكبر مستطيل يحوي الكتلة الساطعة. */
-  function autoQuad(canvas) {
-    var w = 160, h = Math.max(1, Math.round(canvas.height / canvas.width * 160));
+  /* ---------- auto detect ---------- */
+  function otsu(g, n) {
+    var hist = new Array(256), i;
+    for (i = 0; i < 256; i++) hist[i] = 0;
+    for (i = 0; i < n; i++) hist[g[i]]++;
+    var sum = 0;
+    for (i = 0; i < 256; i++) sum += i * hist[i];
+    var sumB = 0, wB = 0, best = -1, thr = 127;
+    for (i = 0; i < 256; i++) {
+      wB += hist[i];
+      if (!wB) continue;
+      var wF = n - wB;
+      if (!wF) break;
+      sumB += i * hist[i];
+      var mB = sumB / wB, mF = (sum - sumB) / wF;
+      var between = wB * wF * (mB - mF) * (mB - mF);
+      if (between > best) { best = between; thr = i; }
+    }
+    return thr;
+  }
+
+  function grayOf(canvas, w) {
+    var h = Math.max(1, Math.round(canvas.height / canvas.width * w));
     var c = document.createElement('canvas'); c.width = w; c.height = h;
     var ctx = c.getContext('2d');
     ctx.drawImage(canvas, 0, 0, w, h);
     var d = ctx.getImageData(0, 0, w, h).data;
-    var gray = new Float32Array(w * h), sum = 0;
-    for (var i = 0; i < w * h; i++) {
-      var g = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
-      gray[i] = g; sum += g;
-    }
-    var mean = sum / (w * h);
-    var thr = mean * 1.06;
-    var minX = w, minY = h, maxX = -1, maxY = -1, cnt = 0;
-    for (var y = 0; y < h; y++) {
-      for (var x = 0; x < w; x++) {
-        if (gray[y * w + x] > thr) {
-          cnt++;
-          if (x < minX) minX = x; if (x > maxX) maxX = x;
-          if (y < minY) minY = y; if (y > maxY) maxY = y;
-        }
+    var g = new Uint8Array(w * h);
+    for (var i = 0; i < w * h; i++) g[i] = (0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]) | 0;
+    return { g: g, w: w, h: h };
+  }
+
+  /* أكبر كتلة متصلة من البكسل الساطع (الورقة) + زواياها الأربع */
+  function paperMask(gr) {
+    var w = gr.w, h = gr.h, g = gr.g, n = w * h;
+    var thr = otsu(g, n);
+    var mask = new Uint8Array(n);
+    for (var i = 0; i < n; i++) mask[i] = g[i] > thr ? 1 : 0;
+    var seen = new Uint8Array(n);
+    var stack = new Int32Array(n);
+    var best = null, bestCount = 0;
+    for (var s0 = 0; s0 < n; s0++) {
+      if (!mask[s0] || seen[s0]) continue;
+      var sp = 0, count = 0;
+      stack[sp++] = s0; seen[s0] = 1;
+      var minX = w, maxX = -1, minY = h, maxY = -1, border = 0;
+      var tl = Infinity, tr = -Infinity, br = -Infinity, bl = Infinity;
+      var pTL = null, pTR = null, pBR = null, pBL = null;
+      while (sp > 0) {
+        var p = stack[--sp], x = p % w, y = (p - x) / w;
+        count++;
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        if (x === 0 || y === 0 || x === w - 1 || y === h - 1) border++;
+        var s = x + y; if (s < tl) { tl = s; pTL = [x, y]; }
+        if (s > br) { br = s; pBR = [x, y]; }
+        var df = x - y; if (df > tr) { tr = df; pTR = [x, y]; }
+        if (df < bl) { bl = df; pBL = [x, y]; }
+        if (x > 0 && mask[p - 1] && !seen[p - 1]) { seen[p - 1] = 1; stack[sp++] = p - 1; }
+        if (x < w - 1 && mask[p + 1] && !seen[p + 1]) { seen[p + 1] = 1; stack[sp++] = p + 1; }
+        if (y > 0 && mask[p - w] && !seen[p - w]) { seen[p - w] = 1; stack[sp++] = p - w; }
+        if (y < h - 1 && mask[p + w] && !seen[p + w]) { seen[p + w] = 1; stack[sp++] = p + w; }
+      }
+      if (count > bestCount) {
+        bestCount = count;
+        best = { count: count, border: border, corners: [pTL, pTR, pBR, pBL] };
       }
     }
-    if (cnt < w * h * 0.12 || maxX - minX < w * 0.3 || maxY - minY < h * 0.3) return null;
+    return best;
+  }
+
+  function autoQuad(canvas) {
+    var gr = grayOf(canvas, 220);
+    var comp = paperMask(gr);
+    if (!comp) return null;
+    var n = gr.w * gr.h;
+    var areaRatio = comp.count / n;
+    var borderLen = 2 * (gr.w + gr.h);
+    // لو الكتلة مالية الصورة وملمسة الحدود، مفيش حواف ورقة نعتمد عليها
+    if (areaRatio < 0.18 || areaRatio > 0.94) return null;
+    if (comp.border / borderLen > 0.35) return null;
+    var cs = comp.corners;
+    for (var i = 0; i < 4; i++) if (!cs[i]) return null;
+    var sx = canvas.width / gr.w, sy = canvas.height / gr.h;
+    return cs.map(function (p) { return [p[0] * sx, p[1] * sy]; });
+  }
+
+  /* ---------- deskew + margin trim ---------- */
+  function inkMask(canvas, w) {
+    var gr = grayOf(canvas, w);
+    var g = gr.g, n = gr.w * gr.h;
+    var hist = new Array(256), i;
+    for (i = 0; i < 256; i++) hist[i] = 0;
+    for (i = 0; i < n; i++) hist[g[i]]++;
+    // خلفية الصفحة = السطوع الشائع (أعلى ذروة)
+    var bg = 255, acc = 0;
+    for (i = 255; i >= 0; i--) { acc += hist[i]; if (acc > n * 0.25) { bg = i; break; } }
+    var lim = Math.max(30, bg * 0.82);
+    var ink = new Uint8Array(n);
+    for (i = 0; i < n; i++) ink[i] = g[i] < lim ? 1 : 0;
+    return { ink: ink, w: gr.w, h: gr.h };
+  }
+
+  function deskewAngle(canvas) {
+    var m = inkMask(canvas, 420), w = m.w, h = m.h, ink = m.ink;
+    if (w < 60 || h < 60) return 0;
+    var bestA = 0, bestScore = -1;
+    for (var a = -8; a <= 8; a += 0.5) {
+      var t = Math.tan(a * Math.PI / 180);
+      var prof = new Float32Array(h);
+      for (var y = 0; y < h; y++) {
+        var row = 0;
+        for (var x = 0; x < w; x += 2) {
+          var yy = Math.round(y + (x - w / 2) * t);
+          if (yy >= 0 && yy < h && ink[yy * w + x]) row++;
+        }
+        prof[y] = row;
+      }
+      var mean = 0, i;
+      for (i = 0; i < h; i++) mean += prof[i];
+      mean /= h;
+      var v = 0;
+      for (i = 0; i < h; i++) { var dv = prof[i] - mean; v += dv * dv; }
+      if (v > bestScore) { bestScore = v; bestA = a; }
+    }
+    return Math.abs(bestA) >= 0.5 ? bestA : 0;
+  }
+
+  function rotateBy(canvas, deg) {
+    var r = deg * Math.PI / 180;
+    var w = canvas.width, h = canvas.height;
+    var nw = Math.round(Math.abs(w * Math.cos(r)) + Math.abs(h * Math.sin(r)));
+    var nh = Math.round(Math.abs(w * Math.sin(r)) + Math.abs(h * Math.cos(r)));
+    var c = document.createElement('canvas'); c.width = nw; c.height = nh;
+    var ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, nw, nh);
+    ctx.translate(nw / 2, nh / 2); ctx.rotate(r);
+    ctx.drawImage(canvas, -w / 2, -h / 2);
+    return c;
+  }
+
+  function trimMargins(canvas) {
+    var m = inkMask(canvas, 480), w = m.w, h = m.h, ink = m.ink;
+    var colThr = Math.max(1, Math.round(h * 0.004)), rowThr = Math.max(1, Math.round(w * 0.004));
+    var minX = w, maxX = -1, minY = h, maxY = -1, x, y;
+    for (x = 0; x < w; x++) {
+      var c = 0;
+      for (y = 0; y < h; y++) if (ink[y * w + x]) c++;
+      if (c >= colThr) { if (x < minX) minX = x; if (x > maxX) maxX = x; }
+    }
+    for (y = 0; y < h; y++) {
+      var rr = 0;
+      for (x = 0; x < w; x++) if (ink[y * w + x]) rr++;
+      if (rr >= rowThr) { if (y < minY) minY = y; if (y > maxY) maxY = y; }
+    }
+    if (maxX < 0 || maxY < 0) return canvas;
+    var bw = maxX - minX + 1, bh = maxY - minY + 1;
+    if (bw < w * 0.25 || bh < h * 0.25) return canvas;
+    if (bw > w * 0.985 && bh > h * 0.985) return canvas;
+    var padX = Math.round(bw * 0.015) + 2, padY = Math.round(bh * 0.015) + 2;
+    minX = Math.max(0, minX - padX); maxX = Math.min(w - 1, maxX + padX);
+    minY = Math.max(0, minY - padY); maxY = Math.min(h - 1, maxY + padY);
     var sx = canvas.width / w, sy = canvas.height / h;
-    return [
-      [minX * sx, minY * sy], [maxX * sx, minY * sy],
-      [maxX * sx, maxY * sy], [minX * sx, maxY * sy]
-    ];
+    var cw = Math.round((maxX - minX + 1) * sx), ch = Math.round((maxY - minY + 1) * sy);
+    if (cw < 40 || ch < 40) return canvas;
+    var out = document.createElement('canvas'); out.width = cw; out.height = ch;
+    out.getContext('2d').drawImage(canvas, Math.round(minX * sx), Math.round(minY * sy), cw, ch, 0, 0, cw, ch);
+    return out;
+  }
+
+  /* يعدّل الميل ويشيل الهوامش بعد القص المنظوري */
+  function autoFix(canvas) {
+    var out = canvas;
+    try {
+      var a = deskewAngle(out);
+      if (a) out = rotateBy(out, a);
+      out = trimMargins(out);
+    } catch (e) {}
+    return out;
   }
 
   /* ---------- filters ---------- */
@@ -303,6 +451,7 @@
 
   window.Scanner = {
     warp: warp, autoQuad: autoQuad, applyFilter: applyFilter, rotate: rotate,
+    autoFix: autoFix, trimMargins: trimMargins, deskewAngle: deskewAngle,
     toJpeg: toJpeg, thumbDataURL: thumbDataURL, buildPDF: buildPDF, orderQuad: orderQuad
   };
 })();
