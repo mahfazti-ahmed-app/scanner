@@ -1,5 +1,5 @@
-var V = 'scanner-v10';
-var SHELL = ['./', 'index.html', 'style.css?v=10', 'scan.js?v=10', 'app-v10.js?v=10', 'manifest.webmanifest', '9-icon-192.png', '10-icon-512.png'];
+var V = 'scanner-v11';
+var SHELL = ['./', 'index.html', 'style.css?v=11', 'scan.js?v=11', 'app-v11.js?v=11', 'manifest.webmanifest', '9-icon-192.png', '10-icon-512.png'];
 var NET_FIRST = /\.(?:html|js|mjs|css|webmanifest)$/i;
 
 self.addEventListener('install', function (e) {
