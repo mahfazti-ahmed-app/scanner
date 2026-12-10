@@ -68,7 +68,7 @@
   function fmtDate(ts) {
     var d = new Date(ts);
     try {
-      return d.toLocaleDateString('ar-EG', { day: 'numeric', month: 'long' });
+      return d.toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' });
     } catch (e) { return d.toLocaleDateString(); }
   }
 
@@ -371,7 +371,7 @@
     return put('docs', d).then(function () { session.docId = d.id; return d.id; });
   }
   function fmtShort(d) {
-    try { return d.toLocaleDateString('ar-EG', { day: 'numeric', month: 'long' }); }
+    try { return d.toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' }); }
     catch (e) { return d.toISOString().slice(0, 10); }
   }
   function touchDoc(docId, count, thumb) {
