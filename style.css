@@ -171,3 +171,7 @@ svg{display:block}
   .docs{display:grid;grid-template-columns:1fr 1fr}
   .fabbar{max-width:720px;margin:0 auto}
 }
+
+.pdfmark{font-size:11px;font-weight:700;letter-spacing:.06em;color:#b23b2e;background:#fdeceb;border:1px solid #f3cdc8;border-radius:6px;padding:3px 7px}
+.pdfmark.big{font-size:22px;padding:10px 18px;border-radius:10px}
+.pg.pdf{display:grid;place-items:center;background:#fff}
