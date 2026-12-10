@@ -1,5 +1,5 @@
-var V = 'scanner-v8';
-var SHELL = ['./', 'index.html', 'style.css?v=8', 'scan.js?v=8', 'app.js?v=8', 'manifest.webmanifest', '9-icon-192.png', '10-icon-512.png'];
+var V = 'scanner-v9';
+var SHELL = ['./', 'index.html', 'style.css?v=8', 'scan.js?v=8', 'app-v8.js?v=9', 'manifest.webmanifest', '9-icon-192.png', '10-icon-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(V).then(function (c) {
     return Promise.all(SHELL.map(function (u) {
